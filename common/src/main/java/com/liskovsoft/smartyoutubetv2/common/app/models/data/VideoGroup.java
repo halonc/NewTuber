@@ -10,6 +10,7 @@ import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoSt
 import com.liskovsoft.smartyoutubetv2.common.app.models.playback.service.VideoStateService.State;
 import com.liskovsoft.smartyoutubetv2.common.misc.NetPath;
 import com.liskovsoft.smartyoutubetv2.common.prefs.BlockedChannelData;
+import com.liskovsoft.smartyoutubetv2.common.prefs.HomeFeedData;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -118,11 +119,7 @@ public class VideoGroup {
             return videoGroup;
         }
 
-        for (MediaItem item : mediaGroup.getMediaItems()) {
-            Video video = Video.from(item);
-
-            videoGroup.add(video);
-        }
+        videoGroup.addAll(mediaGroup.getMediaItems());
 
         logHomeFeedbackData(mediaGroup);
 
@@ -141,11 +138,7 @@ public class VideoGroup {
             return baseGroup;
         }
 
-        for (MediaItem item : mediaGroup.getMediaItems()) {
-            Video video = Video.from(item);
-
-            baseGroup.add(video);
-        }
+        baseGroup.addAll(mediaGroup.getMediaItems());
 
         logHomeFeedbackData(mediaGroup);
 
@@ -475,6 +468,23 @@ public class VideoGroup {
         return true;
     }
 
+    /** NEWTUBE(fresh-home): cards from the server, with the ones the user hasn't seen yet first. */
+    private void addAll(List<MediaItem> items) {
+        List<Video> videos = new ArrayList<>(items.size());
+
+        for (MediaItem item : items) {
+            Video video = Video.from(item);
+
+            if (!(video == null || video.isEmpty() || isChannelBlocked(video) || isWatchedAndRecommended(video))) {
+                videos.add(video);
+            }
+        }
+
+        for (Video video : HomeFeedData.freshFirst(this, videos)) {
+            add(video);
+        }
+    }
+
     public void add(Video video) {
         // TODO: remove the hack someday.
         // Dirty hack for avoiding group duplication.
@@ -490,16 +500,6 @@ public class VideoGroup {
 
     public void add(int idx, Video video) {
         if (video == null || video.isEmpty() || isChannelBlocked(video) || isWatchedAndRecommended(video)) {
-            return;
-        }
-
-        // NEWTUBE(fresh-home): Home answers a refetch with mostly the cards it just answered (measured
-        // 73-94% of a topic feed's cards repeat, even for a brand new anonymous visitor), so the same
-        // screen comes back on every pull. Drop what this Home has already shown; RecentHomeCards caps
-        // the drops per fetch so a repeated page still shows something.
-        RecentHomeCards recent = isRecommendationSection() ? recentHomeCards() : null;
-        boolean freshHomeCard = recent != null;
-        if (freshHomeCard && recent.shouldDrop(video.videoId)) {
             return;
         }
 
@@ -519,31 +519,6 @@ public class VideoGroup {
         }
 
         mVideos.add(idx, video);
-
-        if (freshHomeCard) {
-            recent.record(video.videoId);
-        }
-    }
-
-    /** The sections that recommend rather than list: Home and the autoplay queue. */
-    private boolean isRecommendationSection() {
-        int type = getType();
-
-        return type == MediaGroup.TYPE_HOME || type == MediaGroup.TYPE_SUGGESTIONS;
-    }
-
-    /** The window of cards Home has already shown, or null when the feature is off or unavailable. */
-    private static RecentHomeCards recentHomeCards() {
-        if (GlobalPreferences.context() == null) {
-            return null;
-        }
-
-        try {
-            return com.liskovsoft.smartyoutubetv2.common.prefs.HomeFeedData
-                    .instance(GlobalPreferences.context()).recent();
-        } catch (Throwable e) { // a prefs failure must not empty the feed
-            return null;
-        }
     }
 
     /** Whether the user blocked {@code video}'s channel. NEWTUBE(shorts): also autoplay's rule. */

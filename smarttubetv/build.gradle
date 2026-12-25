@@ -315,9 +315,9 @@ android {
             // existing test installs upgrade in place - and encodes the version:
             // 1.0.0 -> 10000, 1.0.1 -> 10001, 1.1.0 -> 10100, 2.0.0 -> 20000.
             // NEWTUBE(in-app-update): the fork publishes its own update manifest, so the code
-            // has to move on every release or the app keeps saying "up to date". 1.17.4 -> 11704.
-            versionCode 11704
-            versionName "1.17.4"
+            // has to move on every release or the app keeps saying "up to date". 1.17.5 -> 11705.
+            versionCode 11705
+            versionName "1.17.5"
         }
     }
 }

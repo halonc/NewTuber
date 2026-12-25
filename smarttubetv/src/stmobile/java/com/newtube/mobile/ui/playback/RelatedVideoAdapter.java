@@ -19,6 +19,7 @@ import com.bumptech.glide.Glide;
 import com.bumptech.glide.load.DecodeFormat;
 import com.bumptech.glide.load.engine.DiskCacheStrategy;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
+import com.liskovsoft.smartyoutubetv2.common.prefs.HomeFeedData;
 import com.liskovsoft.smartyoutubetv2.common.prefs.MainUIData;
 import com.liskovsoft.smartyoutubetv2.common.utils.ClickbaitRemover;
 import com.liskovsoft.smartyoutubetv2.tv.R;
@@ -134,6 +135,7 @@ public class RelatedVideoAdapter extends ListAdapter<Video, RelatedVideoAdapter.
     @Override
     public void onBindViewHolder(@NonNull RelatedViewHolder holder, int position) {
         Video video = getItem(position);
+        HomeFeedData.onCardShown(video);
         boolean isCurrent = mCurrentVideoId != null && video != null
                 && mCurrentVideoId.equals(video.videoId);
         holder.bind(video, isCurrent);

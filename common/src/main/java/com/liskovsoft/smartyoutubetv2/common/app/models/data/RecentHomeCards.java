@@ -1,207 +1,209 @@
 package com.liskovsoft.smartyoutubetv2.common.app.models.data;
 
 import java.util.ArrayList;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.LinkedList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * NEWTUBE(fresh-home): the cards Home has already shown, so a refetch can drop them.
+ * NEWTUBE(fresh-home): the cards the user has really had on screen, so a refetch of Home can put the
+ * other ones first.
  *
- * <p>YouTube answers the Home browse request with mostly the same cards again: measured 2026-11-05
- * against a fresh anonymous visitor (no history, so a brand new identity each call) the topic feeds
- * that back Home up repeated 73-94% of their cards - music 19/23, news 11/15, gaming 47/50. A pull to
- * refresh therefore repaints nearly the same screen: on the third refresh of one session only 1 of the
- * first 12 cards was new, on the fourth none. The server holds the recommendation pool; what the app
- * can do is not show the same card twice in a row, which is the part of the complaint that is fixable
- * here. See issue #27 (closed as not planned): the refetch itself already happens.</p>
+ * <p>YouTube answers the Home browse request with mostly the same cards again (73-94% of a topic feed,
+ * measured 2026-11-05), so without help every refresh repaints nearly the same screen.</p>
  *
- * <p>A card is dropped while it is in the window {@link #SUPPRESS_MS}; after that it may come back, so
- * a long-running subscription is not silenced forever. {@link #MAX_IDS} bounds memory and the store.</p>
+ * <p>The first version dropped every card that had ever been <i>loaded</i>, 40 a refresh at most. After
+ * some use the whole pool counted as shown, the same 40 went each time and the same rest stayed. So now:
+ * <ul>
+ * <li>a card counts as seen when it is bound to the screen ({@link #markSeen}), not when it is loaded;</li>
+ * <li>{@link #arrange} puts the unseen cards of a row first. Seen ones only fill the row up to
+ * the caller's minimum, the longest unseen first, so a used-up row rotates and is never empty;</li>
+ * <li>a seen card is new again after {@link #SEEN_MS}, by real time stamps that survive a restart.</li>
+ * </ul></p>
  *
- * <p>Suppression is capped per fetch at {@link #MAX_SUPPRESSED_PER_REFRESH}: when YouTube answers the
- * same page over and over, dropping all of it would leave an empty Home, which is worse than a stale
- * one. Past the cap the rest of the page is shown as it is. The counter resets in
- * {@link #beginRefresh()}, which the presenter calls when a Home fetch starts.</p>
- *
- * <p>Pure state (no Android types) so the window and the cap can be tested on their own; the app hands
- * it a store backed by the app's own preferences file.</p>
+ * <p>Pure state (no Android types), so the rules can be tested on their own.</p>
  */
 public final class RecentHomeCards {
-    /** Cards remembered at most. About ten screens of Home, at ~150 cards a fetch. */
+    /** Cards remembered at most. */
     public static final int MAX_IDS = 1_500;
-    /** A card may appear again once it has been gone this long. */
-    public static final long SUPPRESS_MS = 24 * 60 * 60 * 1_000L;
-    /** Cards one fetch may drop before the rest of that page is shown anyway. */
-    public static final int MAX_SUPPRESSED_PER_REFRESH = 40;
+    /** A seen card counts as new again after this long. */
+    public static final long SEEN_MS = 12 * 60 * 60 * 1_000L;
 
     /** The app's persistence, kept out of this class so it stays testable. */
     public interface Store {
-        /** Ids oldest first, or an empty list. */
-        List<String> load();
+        /** What {@link #save} was given last, or null. */
+        String load();
 
-        void save(List<String> ids);
+        void save(String data);
     }
 
-    private final Deque<Entry> mEntries = new LinkedList<>();
+    /** Video id to the time it was last on screen, longest ago first. */
+    private final LinkedHashMap<String, Long> mSeen = new LinkedHashMap<>();
+    /** Cards already placed on the Home being filled now: other rows must not repeat them. */
+    private final Set<String> mPlaced = new HashSet<>();
     private final Store mStore;
-    private final boolean mEnabled;
-    /** Test seam. */
-    private long mNowMs = System.currentTimeMillis();
-    private int mSuppressedThisRefresh;
     private boolean mDirty;
+    private long mTestNowMs = -1;
 
-    private static final class Entry {
-        final String id;
-        long shownMs;
-
-        Entry(String id, long shownMs) {
-            this.id = id;
-            this.shownMs = shownMs;
-        }
-    }
-
-    public RecentHomeCards(Store store, boolean enabled) {
+    public RecentHomeCards(Store store) {
         mStore = store;
-        mEnabled = enabled;
-        if (mEnabled && mStore != null) {
-            List<String> ids = mStore.load();
-            if (ids != null) {
-                long ageMs = Math.max(0, System.currentTimeMillis() - mNowMs);
-                for (String id : ids) {
-                    if (id == null || id.isEmpty()) {
-                        continue;
-                    }
-                    // Persisted ids carry no timestamp of their own: count them from now, and let the
-                    // window age them out on their new visit rather than resurrect a stale screen.
-                    push(new Entry(id, mNowMs - Math.min(ageMs, SUPPRESS_MS)));
-                }
-            }
-        }
+        load();
     }
 
-    /** A Home fetch is starting: the cap below is counted anew for it. */
-    public void beginRefresh() {
-        mSuppressedThisRefresh = 0;
+    /** A new Home is about to be filled. */
+    public synchronized void beginRefresh() {
+        mPlaced.clear();
+        flush();
     }
 
-    /** Called for every card Home is about to show. */
-    public boolean shouldDrop(String videoId) {
-        if (!mEnabled || videoId == null || videoId.isEmpty()) {
-            return false;
-        }
-
-        Entry entry = find(videoId);
-        if (entry == null) {
-            return false;
-        }
-
-        if (mNowMs - entry.shownMs >= SUPPRESS_MS) {
-            mEntries.remove(entry); // out of the window: the card is fair game again
-            mDirty = true;
-            return false;
-        }
-
-        if (mSuppressedThisRefresh >= MAX_SUPPRESSED_PER_REFRESH) {
-            return false; // empty Home is worse than a repeated one: show the rest of the page
-        }
-
-        mSuppressedThisRefresh++;
-        return true;
-    }
-
-    /** The card was shown. A card shown again moves to the back of the window. */
-    public void record(String videoId) {
-        if (!mEnabled || videoId == null || videoId.isEmpty()) {
+    /** The card is on screen. */
+    public synchronized void markSeen(String videoId) {
+        if (videoId == null || videoId.isEmpty()) {
             return;
         }
 
-        Entry entry = find(videoId);
-        if (entry != null) {
-            entry.shownMs = mNowMs;
-            touch(entry);
-            mDirty = true;
-            return;
-        }
-
-        push(new Entry(videoId, mNowMs));
+        mSeen.remove(videoId); // re-insert at the recent end
+        mSeen.put(videoId, now());
+        trim();
         mDirty = true;
     }
 
-    /** Cards shown again should sit at the recent end of the window. */
-    private void touch(Entry entry) {
-        mEntries.remove(entry);
-        mEntries.addLast(entry);
-    }
+    /**
+     * One Home row (or one more page of it).
+     *
+     * @param ids the row's video ids in the server's order; null for an item that isn't a video
+     * @param minCards seen cards are kept only while the row has fewer cards than this
+     * @return indexes into {@code ids}, in the order to show
+     */
+    public synchronized List<Integer> arrange(List<String> ids, int minCards) {
+        List<Integer> result = select(ids, minCards, true);
 
-    private void push(Entry entry) {
-        mEntries.addLast(entry);
-        while (mEntries.size() > MAX_IDS) {
-            mEntries.pollFirst();
-        }
-    }
-
-    private Entry find(String videoId) {
-        for (Entry entry : mEntries) {
-            if (entry.id.equals(videoId)) {
-                return entry;
+        for (int index : result) {
+            if (ids.get(index) != null) {
+                mPlaced.add(ids.get(index));
             }
         }
-        return null;
+
+        return result;
     }
 
-    /** Forget everything shown so far: sign out, account change, or the user's own reset. */
-    public void clear() {
-        mEntries.clear();
-        mSuppressedThisRefresh = 0;
-        if (mStore != null) {
-            mStore.save(new ArrayList<>());
+    /** As {@link #arrange}, for a list whose order means something: only leaves cards out. */
+    public synchronized List<Integer> thinOut(List<String> ids, int minCards) {
+        List<Integer> result = select(ids, minCards, false);
+        Collections.sort(result);
+        return result;
+    }
+
+    /** Whether a row of these cards has hardly anything new: a third at most, and no screenful. */
+    public synchronized boolean isWorn(List<String> ids) {
+        int fresh = 0;
+        for (String id : ids) {
+            if (!isSeen(id) && !mPlaced.contains(id)) {
+                fresh++;
+            }
         }
-        mDirty = false;
+        return !ids.isEmpty() && fresh * 3 <= ids.size() && fresh < 5;
     }
 
-    /** Write the window out if it changed. Cheap enough to call after every page. */
-    public void flush() {
-        if (!mEnabled || !mDirty || mStore == null) {
+    private List<Integer> select(List<String> ids, int minCards, boolean skipPlaced) {
+        List<Integer> result = new ArrayList<>(ids.size());
+        Map<String, Integer> seen = new LinkedHashMap<>();
+        int videos = 0;
+
+        for (int i = 0; i < ids.size(); i++) {
+            String id = ids.get(i);
+
+            if (id == null) {
+                result.add(i);
+            } else if (skipPlaced && mPlaced.contains(id)) {
+                continue;
+            } else if (isSeen(id)) {
+                seen.put(id, i);
+            } else {
+                result.add(i);
+                videos++;
+            }
+        }
+
+        if (videos < minCards && !seen.isEmpty()) {
+            for (String id : mSeen.keySet()) { // longest ago first
+                Integer index = seen.get(id);
+                if (index != null) {
+                    result.add(index);
+                    if (++videos >= minCards) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private boolean isSeen(String videoId) {
+        Long seenMs = mSeen.get(videoId);
+        return seenMs != null && now() - seenMs < SEEN_MS;
+    }
+
+    /** Write the seen cards out if they changed. */
+    public synchronized void flush() {
+        if (!mDirty || mStore == null) {
             return;
         }
-        List<String> ids = new ArrayList<>(mEntries.size());
-        for (Entry entry : mEntries) {
-            ids.add(entry.id);
+
+        StringBuilder sb = new StringBuilder(mSeen.size() * 21);
+        for (Map.Entry<String, Long> entry : mSeen.entrySet()) {
+            if (sb.length() > 0) {
+                sb.append(',');
+            }
+            sb.append(entry.getKey()).append(':').append(Long.toString(entry.getValue(), 36));
         }
-        mStore.save(ids);
+
+        mStore.save(sb.toString());
         mDirty = false;
     }
 
-    public int size() {
-        return mEntries.size();
-    }
+    private void load() {
+        String data = mStore != null ? mStore.load() : null;
 
-    public int suppressedThisRefresh() {
-        return mSuppressedThisRefresh;
-    }
-
-    /** Test seam: move the clock. */
-    public void setNowMs(long nowMs) {
-        mNowMs = nowMs;
-    }
-
-    /** Ids oldest first, for the store and for tests. */
-    public List<String> ids() {
-        List<String> ids = new ArrayList<>(mEntries.size());
-        for (Entry entry : mEntries) {
-            ids.add(entry.id);
+        if (data == null || data.isEmpty()) {
+            return;
         }
-        return ids;
+
+        for (String item : data.split(",")) {
+            int split = item.lastIndexOf(':');
+            if (split <= 0) {
+                continue;
+            }
+            try {
+                mSeen.put(item.substring(0, split), Long.parseLong(item.substring(split + 1), 36));
+            } catch (NumberFormatException e) {
+                // a damaged entry: the card simply counts as unseen
+            }
+        }
+
+        trim();
     }
 
-    public Map<String, Long> snapshot() {
-        Map<String, Long> out = new HashMap<>();
-        for (Entry entry : mEntries) {
-            out.put(entry.id, entry.shownMs);
+    private void trim() {
+        while (mSeen.size() > MAX_IDS) {
+            mSeen.remove(mSeen.keySet().iterator().next());
         }
-        return out;
+    }
+
+    private long now() {
+        return mTestNowMs != -1 ? mTestNowMs : System.currentTimeMillis();
+    }
+
+    /** Test seam: stop the clock at this time. */
+    void setNowMs(long nowMs) {
+        mTestNowMs = nowMs;
+    }
+
+    int size() {
+        return mSeen.size();
     }
 }

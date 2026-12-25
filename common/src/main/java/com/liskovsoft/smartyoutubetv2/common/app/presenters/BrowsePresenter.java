@@ -17,7 +17,6 @@ import com.liskovsoft.sharedutils.rx.RxHelper;
 import com.liskovsoft.smartyoutubetv2.common.R;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.BrowseSection;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
-import com.liskovsoft.smartyoutubetv2.common.app.models.data.RecentHomeCards;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsGroup;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SettingsItem;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Video;
@@ -255,6 +254,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
         super.onViewPaused();
 
         saveSelectedItems();
+        HomeFeedData.onHomePaused();
         pauseFeedRetry();
 
         HomeSectionPacer pacer = sHomePacer;
@@ -854,7 +854,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
      * cheap in-process computations and never had a network cost to skip.
      */
     /**
-     * NEWTUBE(fresh-home): the sections {@link RecentHomeCards} filters, so a short round is a
+     * NEWTUBE(fresh-home): the sections {@link HomeFeedData} filters, so a short round is a
      * filtered duplicate rather than a spent feed.
      */
     private boolean isFreshHomeSection() {
@@ -886,7 +886,7 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     /**
      * NEWTUBE(fresh-home): Home is the section the user pulls to refresh, and its answer is mostly
-     * the same cards (see {@link RecentHomeCards}); holding it for the general TTL is what makes a
+     * the same cards (see {@link HomeFeedData}); holding it for the general TTL is what makes a
      * re-visit look like "nothing refreshed". Sixty seconds still absorbs a tab switch, not a refresh.
      */
     private long sectionFreshMs(BrowseSection section) {
@@ -911,12 +911,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
 
     private void markSectionFetched(int sectionId) {
         mSectionFetchTimeMs.put(sectionId, System.currentTimeMillis());
-
-        // NEWTUBE(fresh-home): the fetch is on screen - write the window of shown cards out.
-        RecentHomeCards recent = HomeFeedData.instance(getContext()).recent();
-        if (recent != null) {
-            recent.flush();
-        }
 
         // NEWTUBE(feed-retry): content arrived - the error episode (if any) is over.
         int failures = mFeedRetry.getFailures();
@@ -952,12 +946,8 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             return;
         }
 
-        // NEWTUBE(fresh-home): a Home fetch is starting - its cap on dropped cards counts anew.
-        if (section.getId() == MediaGroup.TYPE_HOME || section.getId() == MediaGroup.TYPE_SUGGESTIONS) {
-            RecentHomeCards recent = HomeFeedData.instance(getContext()).recent();
-            if (recent != null) {
-                recent.beginRefresh();
-            }
+        if (section.getId() == MediaGroup.TYPE_HOME) {
+            HomeFeedData.onHomeRefresh();
         }
 
         switch (section.getType()) {
@@ -1304,12 +1294,6 @@ public class BrowsePresenter extends BasePresenter<BrowseView> implements Sectio
             String reason = tail.isStopped() ? "empty-pages" : "no-more-pages";
             boolean freshMix = isFreshHomeSection();
             if (groups != null && tail.startRound(gridSize, freshMix)) {
-                if (freshMix) {
-                    RecentHomeCards recent = HomeFeedData.instance(getContext()).recent();
-                    if (recent != null) {
-                        recent.beginRefresh(); // the cap on dropped cards counts anew
-                    }
-                }
                 NetPath.log("shelf-tail round=" + tail.rounds() + " section=" + mCurrentSection.getId()
                         + " grid=" + gridSize + " after=" + reason + (freshMix ? " fresh-home" : ""));
                 getView().showProgressBar(true);
