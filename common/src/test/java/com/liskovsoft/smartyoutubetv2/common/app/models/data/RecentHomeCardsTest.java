@@ -8,6 +8,7 @@ import org.junit.Test;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public class RecentHomeCardsTest {
@@ -35,9 +36,14 @@ public class RecentHomeCardsTest {
         return cards;
     }
 
-    private static List<String> show(RecentHomeCards cards, int minCards, String... ids) {
+    /** Each card "x" is of channel "x", "c1/x" of channel "c1". */
+    private static List<String> show(RecentHomeCards cards, String... ids) {
+        List<String> channels = new ArrayList<>();
+        for (String id : ids) {
+            channels.add(id == null ? null : id.split("/")[0]);
+        }
         List<String> result = new ArrayList<>();
-        for (int index : cards.arrange(Arrays.asList(ids), minCards)) {
+        for (int index : cards.arrange(Arrays.asList(ids), channels)) {
             result.add(ids[index]);
         }
         return result;
@@ -46,55 +52,78 @@ public class RecentHomeCardsTest {
     @Test
     public void loadedButNeverOnScreenStaysNew() {
         RecentHomeCards cards = cards(NOW);
-        assertEquals(Arrays.asList("a", "b", "c"), show(cards, 8, "a", "b", "c"));
+        assertEquals(Arrays.asList("a", "b", "c"), show(cards, "a", "b", "c"));
         cards.beginRefresh();
-        assertEquals(Arrays.asList("a", "b", "c"), show(cards, 8, "a", "b", "c"));
+        assertEquals(Arrays.asList("a", "b", "c"), show(cards, "a", "b", "c"));
     }
 
     @Test
-    public void unseenFirstThenLongestUnseen() {
+    public void seenCardsAreNeverUsedAsFilling() {
         RecentHomeCards cards = cards(NOW);
         cards.markSeen("b");
+        assertEquals(Arrays.asList("a", "c"), show(cards, "a", "b", "c"));
         cards.markSeen("a");
-        assertEquals(Arrays.asList("c", "d", "b", "a"), show(cards, 8, "a", "b", "c", "d"));
+        cards.markSeen("c");
         cards.beginRefresh();
-        assertEquals(Arrays.asList("c", "d"), show(cards, 2, "a", "b", "c", "d"));
-    }
-
-    @Test
-    public void usedUpRowRotatesAndIsNeverEmpty() {
-        RecentHomeCards cards = cards(NOW);
-        String[] row = {"a", "b", "c", "d", "e", "f"};
-        for (String id : row) {
-            cards.markSeen(id);
-        }
-        List<String> first = show(cards, 2, row);
-        assertEquals(Arrays.asList("a", "b"), first);
-        for (String id : first) {
-            cards.markSeen(id);
-        }
-        cards.beginRefresh();
-        assertEquals(Arrays.asList("c", "d"), show(cards, 2, row));
+        assertEquals(Collections.emptyList(), show(cards, "a", "b", "c"));
     }
 
     @Test
     public void otherRowsDontRepeatACard() {
         RecentHomeCards cards = cards(NOW);
-        show(cards, 8, "a", "b");
-        assertEquals(Arrays.asList("c"), show(cards, 8, "b", "c"));
+        show(cards, "a", "b");
+        assertEquals(Arrays.asList("c"), show(cards, "b", "c", "c"));
         cards.beginRefresh();
-        assertEquals(Arrays.asList("b", "c"), show(cards, 8, "b", "c"));
+        assertEquals(Arrays.asList("b", "c"), show(cards, "b", "c"));
+    }
+
+    @Test
+    public void twoCardsOfAChannelPerHome() {
+        RecentHomeCards cards = cards(NOW);
+        assertEquals(Arrays.asList("c1/a", "d", "c1/b"), show(cards, "c1/a", "d", "c1/b", "c1/c"));
+        assertEquals(Arrays.asList("e"), show(cards, "c1/c", "e"));
+        cards.beginRefresh();
+        assertEquals(Arrays.asList("c1/c"), show(cards, "c1/c"));
+    }
+
+    @Test
+    public void unknownChannelsAreNotLimited() {
+        RecentHomeCards cards = cards(NOW);
+        assertEquals(3, cards.arrange(Arrays.asList("a", "b", "c"), Arrays.asList(null, null, "")).size());
+    }
+
+    @Test
+    public void previewPlacesNothing() {
+        RecentHomeCards cards = cards(NOW);
+        List<String> ids = Arrays.asList("a", "b");
+        assertEquals(Arrays.asList(0, 1), cards.preview(ids, ids));
+        assertEquals(Arrays.asList(0, 1), cards.arrange(ids, ids));
+        assertEquals(Collections.emptyList(), cards.preview(ids, ids));
+        assertTrue(cards.isPlaced("a"));
+        cards.beginRefresh();
+        assertFalse(cards.isPlaced("a"));
+    }
+
+    @Test
+    public void allowedOnlyForThisHome() {
+        RecentHomeCards cards = cards(NOW);
+        cards.markSeen("a");
+        cards.allow(Arrays.asList("a"));
+        assertEquals(Arrays.asList("a"), show(cards, "a"));
+        assertEquals(Collections.emptyList(), show(cards, "a"));
+        cards.beginRefresh();
+        assertEquals(Collections.emptyList(), show(cards, "a"));
     }
 
     @Test
     public void itemsWithoutVideoAreKept() {
         RecentHomeCards cards = cards(NOW);
         cards.markSeen("a");
-        assertEquals(Arrays.asList(null, "b"), show(cards, 1, "a", null, "b"));
+        assertEquals(Arrays.asList(null, "b"), show(cards, "a", null, "b"));
     }
 
     @Test
-    public void thinOutKeepsTheOrder() {
+    public void thinOutKeepsTheOrderAndAMinimum() {
         RecentHomeCards cards = cards(NOW);
         cards.markSeen("a");
         cards.markSeen("c");
@@ -104,27 +133,50 @@ public class RecentHomeCardsTest {
     }
 
     @Test
-    public void seenCardsExpireOnTheRunningClockAndAcrossARestart() {
+    public void seenForThirtyDaysAcrossARestart() {
         RecentHomeCards cards = cards(NOW);
         cards.markSeen("a");
         cards.flush();
-        cards.setNowMs(NOW + RecentHomeCards.SEEN_MS);
-        assertEquals(Arrays.asList("a", "b"), show(cards, 1, "a", "b"));
 
-        assertEquals(Arrays.asList("b"), show(cards(NOW + RecentHomeCards.SEEN_MS - 1), 1, "a", "b"));
-        assertEquals(Arrays.asList("a", "b"), show(cards(NOW + RecentHomeCards.SEEN_MS), 1, "a", "b"));
+        assertEquals(30 * 24 * 60 * 60 * 1_000L, RecentHomeCards.SEEN_MS);
+        assertEquals(Arrays.asList("b"), show(cards(NOW + RecentHomeCards.SEEN_MS - 1), "a", "b"));
+        assertEquals(Arrays.asList("a", "b"), show(cards(NOW + RecentHomeCards.SEEN_MS), "a", "b"));
     }
 
     @Test
-    public void wornRow() {
+    public void countsRepetitionsOncePerRefresh() {
         RecentHomeCards cards = cards(NOW);
-        List<String> row = Arrays.asList("a", "b", "c", "d", "e");
-        assertFalse(cards.isWorn(row));
-        assertFalse(cards.isWorn(new ArrayList<>()));
-        for (String id : row.subList(0, 4)) {
-            cards.markSeen(id);
-        }
-        assertTrue(cards.isWorn(row));
+        cards.markSeen("a");
+        cards.markSeen("a"); // scrolled back, or back from the player
+        assertEquals(1, cards.shown());
+        assertEquals(0, cards.repeated());
+        cards.beginRefresh();
+        cards.markSeen("a");
+        cards.markSeen("a");
+        cards.markSeen("b");
+        assertEquals(2, cards.shown());
+        assertEquals(1, cards.repeated());
+    }
+
+    @Test
+    public void watchedElsewhereIsNotNewButWasNotShown() {
+        RecentHomeCards cards = cards(NOW);
+        cards.markWatched(Arrays.asList("a", null, ""));
+        assertTrue(cards.isSeen("a"));
+        assertFalse(cards.isSeen("b"));
+        assertEquals(0, cards.shown());
+        assertEquals(1, cards.size());
+    }
+
+    @Test
+    public void lastSeenIsLatestFirst() {
+        RecentHomeCards cards = cards(NOW);
+        cards.markSeen("a");
+        cards.markSeen("b");
+        cards.markSeen("c");
+        cards.markSeen("a");
+        assertEquals(Arrays.asList("a", "c"), cards.lastSeen(2));
+        assertEquals(Arrays.asList("a", "c", "b"), cards.lastSeen(10));
     }
 
     @Test

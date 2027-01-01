@@ -231,12 +231,24 @@ public class VideoCardAdapter extends ListAdapter<Video, RecyclerView.ViewHolder
 
     @Override
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
-        HomeFeedData.onCardShown(getItem(position));
+        if (holder.itemView.isAttachedToWindow()) { // else see onViewAttachedToWindow
+            HomeFeedData.onCardShown(getItem(position));
+        }
         if (holder instanceof ChannelViewHolder) {
             ((ChannelViewHolder) holder).bind(getItem(position), mLongClickListener);
         } else {
             ((VideoViewHolder) holder).bind(getItem(position), mLongClickListener);
             ((VideoViewHolder) holder).bindChannelAvatar(mChannelClickListener);
+        }
+    }
+
+    /** NEWTUBE(fresh-home): a card bound ahead of time has not been seen yet. */
+    @Override
+    public void onViewAttachedToWindow(@NonNull RecyclerView.ViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        int position = holder.getBindingAdapterPosition();
+        if (position >= 0 && position < getItemCount()) {
+            HomeFeedData.onCardShown(getItem(position));
         }
     }
 

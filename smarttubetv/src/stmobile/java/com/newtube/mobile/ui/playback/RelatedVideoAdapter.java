@@ -135,10 +135,22 @@ public class RelatedVideoAdapter extends ListAdapter<Video, RelatedVideoAdapter.
     @Override
     public void onBindViewHolder(@NonNull RelatedViewHolder holder, int position) {
         Video video = getItem(position);
-        HomeFeedData.onCardShown(video);
+        if (holder.itemView.isAttachedToWindow()) { // else see onViewAttachedToWindow
+            HomeFeedData.onCardShown(video);
+        }
         boolean isCurrent = mCurrentVideoId != null && video != null
                 && mCurrentVideoId.equals(video.videoId);
         holder.bind(video, isCurrent);
+    }
+
+    /** NEWTUBE(fresh-home): a card bound ahead of time has not been seen yet. */
+    @Override
+    public void onViewAttachedToWindow(@NonNull RelatedViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        int position = holder.getBindingAdapterPosition();
+        if (position >= 0 && position < getItemCount()) {
+            HomeFeedData.onCardShown(getItem(position));
+        }
     }
 
     @Override

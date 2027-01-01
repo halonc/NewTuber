@@ -111,7 +111,7 @@
     <string name="mobile_settings_thumbnails_end">A frame from the end of the video</string>
     <string name="mobile_settings_original_titles">Original titles</string>
     <string name="mobile_settings_fresh_home">Show new videos on Home</string>
-    <string name="mobile_settings_fresh_home_summary">Hide the videos Home has already shown you today, so a refresh fills the screen with new ones instead of the same cards. Turn off to see YouTube\'s feed exactly as it sends it.</string>
+    <string name="mobile_settings_fresh_home_summary">Hide the videos Home has shown you in the last 30 days, so a refresh fills the screen with new ones instead of the same cards. Turn off to see YouTube\'s feed exactly as it sends it.</string>
     <string name="mobile_settings_compact_cards">Compact cards</string>
     <string name="mobile_settings_compact_cards_summary">Tighter margins, a smaller channel avatar and a narrower menu button, so more videos fit on one screen. The title still wraps to two lines.</string>
     <string name="mobile_settings_fresh_home_reset">Forget what Home has shown</string>

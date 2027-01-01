@@ -774,4 +774,5 @@
     <string name="playlist_name_hint">播放列表名称</string>
     <string name="player_return_youtube_dislike">踩数（Return YouTube Dislike）</string>
     <string name="header_live">直播</string>
+    <string name="fresh_home_row">没看过的</string>
 </resources>

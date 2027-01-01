@@ -803,4 +803,5 @@
         <item quantity="one">%s second</item>
         <item quantity="other">%s seconds</item>
     </plurals>
+    <string name="fresh_home_row">Not seen yet</string>
 </resources>

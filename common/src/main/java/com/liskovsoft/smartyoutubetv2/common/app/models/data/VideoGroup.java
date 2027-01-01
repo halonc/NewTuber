@@ -480,7 +480,7 @@ public class VideoGroup {
             }
         }
 
-        for (Video video : HomeFeedData.freshFirst(this, videos)) {
+        for (Video video : HomeFeedData.freshOnly(this, videos)) {
             add(video);
         }
     }
